@@ -1,0 +1,67 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: flood
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-floodpass}
+      POSTGRES_DB: flood
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flood -d flood"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    restart: unless-stopped
+
+  simulator:
+    build: .
+    command: python simulator.py
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      INTERVAL: "5"
+    depends_on:
+      - mosquitto
+    restart: unless-stopped
+
+  ingester:
+    build: .
+    command: python ingester.py
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      DB_HOST: db
+      DB_NAME: flood
+      DB_USER: flood
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-floodpass}
+    depends_on:
+      db:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    restart: unless-stopped
+
+  api:
+    build: .
+    command: uvicorn api:app --host 0.0.0.0 --port 8000
+    environment:
+      DB_HOST: db
+      DB_NAME: flood
+      DB_USER: flood
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-floodpass}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
